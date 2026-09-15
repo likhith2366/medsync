@@ -1,0 +1,39 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: app
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: local-only
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app"]
+      interval: 3s
+      retries: 20
+  api:
+    build: .
+    ports: ["127.0.0.1:8001:8000"]
+    environment: &env
+      POSTGRES_HOST: db
+      POSTGRES_PASSWORD: local-only
+      DATA_DIR: /app/data
+      ANALYZER_URL: http://analyzer:8010
+      ANALYZER_MODE: image
+    volumes: ["artifacts:/app/data"]
+    depends_on:
+      db: {condition: service_healthy}
+    command: sh -c "python manage.py migrate && python manage.py seed_workspace && python -m waitress --listen=0.0.0.0:8000 --threads=4 config.wsgi:application"
+  worker:
+    build: .
+    environment: *env
+    volumes: ["artifacts:/app/data"]
+    depends_on: [api, analyzer]
+    restart: on-failure
+    command: python manage.py worker
+  analyzer:
+    build: .
+    command: uvicorn image_analyzer:app --host 0.0.0.0 --port 8010
+volumes:
+  postgres:
+  artifacts:
+
