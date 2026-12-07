@@ -1,0 +1,18 @@
+Final local validation - December 7, 2026
+
+Final rebuilt Docker images: passed; local .env files excluded from build contexts.
+MedSync PostgreSQL: 44 passed in 38.25 seconds.
+SlideFlow PostgreSQL: 44 passed in 45.59 seconds.
+Migration drift checks: passed for both projects.
+Chromium workflow suite: 4 passed in 46.5 seconds on rerun without test changes.
+First browser attempt: 3 passed, one analysis-ready wait exceeded 30 seconds; retained in browser-first-attempt.log.
+Independent live integration checks: 8 passed.
+Health, private signed artifact byte comparison and both Prometheus targets: passed.
+Final integrity: 6,327 ready artifact hashes verified; no bad artifacts, duplicate publications, duplicate decision revisions or pending jobs.
+One pre-fix failed recovery-test record remains intentionally preserved.
+Scale campaign: 573,316 requests, 44 request failures at 150 clients/app; all 1,661 accepted jobs ready.
+Steady, soak and burst workload requests: zero errors. Monitoring timeouts under burst/stress are separate.
+Recovery: 30/30 forced-kill trials, maximum 21.172 seconds, exactly one publication each.
+Full logs and exit codes: evidence/final-acceptance/results.json.
+Measurement limits and raw-evidence references: SCALE_RESULTS.md.
+Historical validation retained in final-validation-dec06.txt.
