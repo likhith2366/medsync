@@ -62,6 +62,10 @@ Native logs are in `logs/`; Docker logs use `docker compose logs`. Root `.env` a
 
 The separately measured shared-host profile used eight API threads and two durable workers per application, plus a MedSync Kafka consumer. This repository ships the smaller independent Compose profile; its capacity is not claimed to equal that measured profile. HTTP analyzer body receipt times out after ten seconds; full-image decoding is serialized per analyzer, and tile/report image decoding is bounded per API process. Failed requests release temporary files.
 
-`image-tissue-1.0` uses 1.6 × saturation + 1.2 × darkness, clipped to [0,1]; version 2 uses its square root. The configured threshold produces the mask. Regions are four-connected components in a 64 × 48 grid. The contrast index is twice the luminance standard deviation expressed as a percentage. These labels are measurements, not confidence or disease predictions. Older synthetic algorithms and results remain immutable history.
+`image-tissue-1.0` uses 1.6 Ã— saturation + 1.2 Ã— darkness, clipped to [0,1]; version 2 uses its square root. The configured threshold produces the mask. Regions are four-connected components in a 64 Ã— 48 grid. The contrast index is twice the luminance standard deviation expressed as a percentage. These labels are measurements, not confidence or disease predictions. Older synthetic algorithms and results remain immutable history.
 
 The `evidence/recovery-campaign/benchmark-results.json` file records 30/30 forced worker-kill trials, median 20.85 seconds, maximum 21.17 seconds, no missing/duplicate publications. The former failed trial and its analyzer timeout fix are retained separately. The completed workload results and capacity boundaries are summarized in `docs/SCALE_RESULTS.md`.
+
+## Local workspace layout
+
+The shared local deployment and validation tools live in `medsync/workspace/` beside the viewer checkout (`SlideFlow` locally until Docker releases its folder, then `digital-pathology-viewer`). Run `./start-all.ps1 -Observability` from that workspace directory to launch both independent apps with monitoring. Run `./stop-all.ps1` there to stop them without deleting data. Each repository also retains its own standalone launchers.
