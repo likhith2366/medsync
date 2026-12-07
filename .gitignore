@@ -18,3 +18,12 @@ frontend/playwright-report/
 *.pem
 *.key
 benchmarks/latest/
+
+evidence/
+workspace/evidence/
+workspace/.ruff_cache/
+workspace/.tools/
+workspace/prepare_public_repos.py
+**/.terraform/
+*.tfstate*
+*.backup

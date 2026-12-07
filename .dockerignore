@@ -12,3 +12,6 @@ logs
 frontend/test-results
 frontend/playwright-report
 benchmarks
+
+workspace
+evidence
