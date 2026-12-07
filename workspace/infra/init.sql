@@ -1,0 +1,2 @@
+CREATE DATABASE medsync;
+CREATE DATABASE slideflow;
