@@ -1,0 +1,14 @@
+services:
+  gateway:
+    image: caddy:2.10-alpine
+    ports: ["127.0.0.1:8443:443"]
+    volumes: ["./infra/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    mem_limit: 128m
+  medsync:
+    environment:
+      ALLOWED_HOSTS: localhost,127.0.0.1,medsync,medsync.localhost
+  slideflow:
+    environment:
+      ALLOWED_HOSTS: localhost,127.0.0.1,slideflow,slideflow.localhost
+volumes:
+  caddy:

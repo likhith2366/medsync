@@ -1,0 +1,10 @@
+# Optional bridge retained for experiments; not enabled in the independent local profile.
+services:
+  slideflow:
+    environment:
+      MEDSYNC_URL: http://medsync:8000
+      MEDSYNC_TOKEN: ${INTEGRATION_TOKEN}
+  slideworker:
+    environment:
+      MEDSYNC_URL: http://medsync:8000
+      MEDSYNC_TOKEN: ${INTEGRATION_TOKEN}
