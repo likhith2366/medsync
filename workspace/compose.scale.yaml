@@ -1,0 +1,20 @@
+# Bounded local scale profile. Use the parent integration file first.
+services:
+  medsync:
+    mem_limit: 512m
+    command: sh -c "python manage.py migrate && python manage.py init_storage && python manage.py init_broker && python manage.py seed_workspace && python -m waitress --listen=0.0.0.0:8000 --threads=8 config.wsgi:application"
+  slideflow:
+    mem_limit: 512m
+    command: sh -c "python manage.py migrate && python manage.py init_storage && python manage.py init_broker && python manage.py seed_workspace && python -m waitress --listen=0.0.0.0:8000 --threads=8 config.wsgi:application"
+  medworker:
+    deploy:
+      replicas: 2
+    restart: unless-stopped
+  slideworker:
+    deploy:
+      replicas: 2
+    restart: unless-stopped
+  relay:
+    restart: unless-stopped
+  sliderelay:
+    restart: unless-stopped

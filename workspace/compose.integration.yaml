@@ -1,0 +1,152 @@
+name: pathology-lab
+x-app: &app
+  POSTGRES_HOST: db
+  POSTGRES_USER: app
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+  DATA_DIR: /app/data
+  SECRET_KEY: ${DJANGO_SECRET}
+  ALLOWED_HOSTS: localhost,127.0.0.1,medsync,slideflow,testserver
+  STORAGE_BACKEND: s3
+  S3_ENDPOINT: http://minio:9000
+  S3_PUBLIC_ENDPOINT: http://127.0.0.1:9000
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+  S3_SECRET_KEY: ${S3_SECRET_KEY}
+  KAFKA_BOOTSTRAP: broker:9092
+  CALLBACK_SECRET: ${CALLBACK_SECRET}
+  METRICS_TOKEN: ${METRICS_TOKEN}
+  ANALYZER_URL: http://analyzer:8010
+  ANALYZER_MODE: image
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: ["postgres:/var/lib/postgresql/data", "./infra/init.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
+    mem_limit: 384m
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U app"]
+      interval: 3s
+      retries: 30
+  broker:
+    image: docker.redpanda.com/redpandadata/redpanda:v25.3.1
+    command: redpanda start --overprovisioned --smp 1 --memory 512M --reserve-memory 0M --node-id 0 --check=false --kafka-addr PLAINTEXT://0.0.0.0:9092 --advertise-kafka-addr PLAINTEXT://broker:9092
+    mem_limit: 768m
+    volumes: ["broker:/var/lib/redpanda/data"]
+    healthcheck:
+      test: [CMD, rpk, cluster, health, --exit-when-healthy]
+      interval: 5s
+      retries: 30
+  minio:
+    build: ./infra/minio
+    image: pathology-minio:local
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY}
+    volumes: ["objects:/data"]
+    mem_limit: 384m
+    ports: ["127.0.0.1:9001:9001", "127.0.0.1:9000:9000"]
+  medsync:
+    build: ..
+    image: pathology-medsync:local
+    environment: &medenv
+      <<: *app
+      POSTGRES_DB: medsync
+      S3_BUCKET: medsync
+      KAFKA_TOPIC: medsync.lifecycle
+      INTEGRATION_TOKEN: ${INTEGRATION_TOKEN}
+    ports: ["127.0.0.1:8001:8000"]
+    volumes: ["meddata:/app/data"]
+    mem_limit: 384m
+    depends_on:
+      db: {condition: service_healthy}
+      broker: {condition: service_healthy}
+      minio: {condition: service_started}
+    command: sh -c "python manage.py migrate && python manage.py init_storage && python manage.py init_broker && python manage.py seed_workspace && python -m waitress --listen=0.0.0.0:8000 --threads=4 config.wsgi:application"
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 5s
+      retries: 30
+  medworker:
+    image: pathology-medsync:local
+    environment: *medenv
+    command: python manage.py worker
+    volumes: ["meddata:/app/data"]
+    mem_limit: 512m
+    depends_on:
+      medsync: {condition: service_healthy}
+      analyzer: {condition: service_started}
+  relay:
+    image: pathology-medsync:local
+    environment: *medenv
+    command: python manage.py relay
+    volumes: ["meddata:/app/data"]
+    mem_limit: 192m
+    depends_on:
+      medsync: {condition: service_healthy}
+  consumer:
+    image: pathology-medsync:local
+    environment: *medenv
+    restart: on-failure
+    command: python manage.py consume
+    volumes: ["meddata:/app/data"]
+    mem_limit: 512m
+    depends_on:
+      medsync: {condition: service_healthy}
+      analyzer: {condition: service_started}
+  analyzer:
+    image: pathology-medsync:local
+    command: python -m uvicorn image_analyzer:app --host 0.0.0.0 --port 8010 --limit-concurrency 8
+    mem_limit: 256m
+  slideflow:
+    build: ${VIEWER_SOURCE:-../../SlideFlow}
+    image: pathology-slideflow:local
+    environment: &slideenv
+      <<: *app
+      POSTGRES_DB: slideflow
+      S3_BUCKET: slideflow
+      KAFKA_TOPIC: slideflow.lifecycle
+      MEDSYNC_URL: ""
+      ANALYZER_URL: http://slideanalyzer:8010
+    ports: ["127.0.0.1:8002:8000"]
+    volumes: ["slidedata:/app/data"]
+    mem_limit: 384m
+    depends_on:
+      db: {condition: service_healthy}
+      broker: {condition: service_healthy}
+      minio: {condition: service_started}
+    command: sh -c "python manage.py migrate && python manage.py init_storage && python manage.py init_broker && python manage.py seed_workspace && python -m waitress --listen=0.0.0.0:8000 --threads=4 config.wsgi:application"
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 5s
+      retries: 30
+  slideworker:
+    image: pathology-slideflow:local
+    environment: *slideenv
+    command: python manage.py worker
+    volumes: ["slidedata:/app/data"]
+    mem_limit: 512m
+    depends_on:
+      slideflow: {condition: service_healthy}
+      slideanalyzer: {condition: service_started}
+  slideanalyzer:
+    image: pathology-slideflow:local
+    command: python -m uvicorn image_analyzer:app --host 0.0.0.0 --port 8010 --limit-concurrency 8
+    mem_limit: 256m
+  sliderelay:
+    image: pathology-slideflow:local
+    environment: *slideenv
+    command: python manage.py relay
+    volumes: ["slidedata:/app/data"]
+    mem_limit: 192m
+    depends_on:
+      slideflow: {condition: service_healthy}
+volumes:
+  postgres:
+  objects:
+  broker:
+  meddata:
+  slidedata:
+
+
