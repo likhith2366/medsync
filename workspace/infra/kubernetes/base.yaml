@@ -1,0 +1,246 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pathology
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: pathology
+data:
+  DEBUG: "0"
+  ALLOWED_HOSTS: "medsync,slideflow,localhost"
+  POSTGRES_HOST: "postgres.pathology.svc.cluster.local"
+  POSTGRES_USER: "app"
+  STORAGE_BACKEND: "s3"
+  S3_ENDPOINT: "http://minio.pathology.svc.cluster.local:9000"
+  KAFKA_BOOTSTRAP: "redpanda.pathology.svc.cluster.local:9092"
+  DATA_DIR: "/app/data"
+  ANALYZER_URL: "http://analyzer:8010"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: medsync
+  namespace: pathology
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: medsync}
+  template:
+    metadata:
+      labels: {app: medsync}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000}
+      containers:
+        - name: api
+          image: pathology-medsync:local
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: {name: app-config}
+            - secretRef: {name: app-secrets}
+          env:
+            - {name: POSTGRES_DB, value: medsync}
+            - {name: S3_BUCKET, value: medsync}
+          ports: [{containerPort: 8000}]
+          resources:
+            requests: {cpu: 100m, memory: 192Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          readinessProbe: {httpGet: {path: /healthz, port: 8000}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 8000}, initialDelaySeconds: 30, periodSeconds: 15}
+          volumeMounts: [{name: artifacts, mountPath: /app/data}]
+      volumes: [{name: artifacts, persistentVolumeClaim: {claimName: medsync-artifacts}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: medsync, namespace: pathology}
+spec:
+  selector: {app: medsync}
+  ports: [{port: 8000, targetPort: 8000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: slideflow, namespace: pathology}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: slideflow}}
+  template:
+    metadata: {labels: {app: slideflow}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000}
+      containers:
+        - name: api
+          image: pathology-slideflow:local
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: {name: app-config}
+            - secretRef: {name: app-secrets}
+          env:
+            - {name: POSTGRES_DB, value: slideflow}
+            - {name: S3_BUCKET, value: slideflow}
+            - {name: MEDSYNC_URL, value: "http://medsync:8000"}
+          ports: [{containerPort: 8000}]
+          resources:
+            requests: {cpu: 100m, memory: 192Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          readinessProbe: {httpGet: {path: /healthz, port: 8000}, periodSeconds: 5}
+          volumeMounts: [{name: artifacts, mountPath: /app/data}]
+      volumes: [{name: artifacts, persistentVolumeClaim: {claimName: slideflow-artifacts}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: slideflow, namespace: pathology}
+spec:
+  selector: {app: slideflow}
+  ports: [{port: 8000, targetPort: 8000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: analyzer, namespace: pathology}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: analyzer}}
+  template:
+    metadata: {labels: {app: analyzer}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000}
+      containers:
+        - name: analyzer
+          image: pathology-medsync:local
+          imagePullPolicy: IfNotPresent
+          command: [python, -m, uvicorn, "mock_analyzer:app", --host, "0.0.0.0", --port, "8010"]
+          envFrom: [{secretRef: {name: app-secrets}}]
+          ports: [{containerPort: 8010}]
+          resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: "1", memory: 256Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: analyzer, namespace: pathology}
+spec:
+  selector: {app: analyzer}
+  ports: [{port: 8010, targetPort: 8010}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: internal-services, namespace: pathology}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {}}]
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: medsync-artifacts, namespace: pathology}
+spec:
+  accessModes: [ReadWriteMany]
+  resources: {requests: {storage: 10Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: medsync-worker, namespace: pathology}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: medsync-worker}}
+  template:
+    metadata: {labels: {app: medsync-worker}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000}
+      containers:
+        - name: worker
+          image: pathology-medsync:local
+          imagePullPolicy: IfNotPresent
+          command: [python, manage.py, worker]
+          envFrom: [{configMapRef: {name: app-config}}, {secretRef: {name: app-secrets}}]
+          env:
+            - {name: POSTGRES_DB, value: medsync}
+            - {name: S3_BUCKET, value: medsync}
+            - {name: KAFKA_TOPIC, value: medsync.lifecycle}
+          resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {cpu: "1", memory: 512Mi}}
+          volumeMounts: [{name: artifacts, mountPath: /app/data}]
+      volumes: [{name: artifacts, persistentVolumeClaim: {claimName: medsync-artifacts}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: medsync-relay, namespace: pathology}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: medsync-relay}}
+  template:
+    metadata: {labels: {app: medsync-relay}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000}
+      containers:
+        - name: relay
+          image: pathology-medsync:local
+          imagePullPolicy: IfNotPresent
+          command: [python, manage.py, relay]
+          envFrom: [{configMapRef: {name: app-config}}, {secretRef: {name: app-secrets}}]
+          env:
+            - {name: POSTGRES_DB, value: medsync}
+            - {name: S3_BUCKET, value: medsync}
+            - {name: KAFKA_TOPIC, value: medsync.lifecycle}
+          resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {cpu: "1", memory: 512Mi}}
+          volumeMounts: [{name: artifacts, mountPath: /app/data}]
+      volumes: [{name: artifacts, persistentVolumeClaim: {claimName: medsync-artifacts}}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: slideflow-artifacts, namespace: pathology}
+spec:
+  accessModes: [ReadWriteMany]
+  resources: {requests: {storage: 10Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: slideflow-worker, namespace: pathology}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: slideflow-worker}}
+  template:
+    metadata: {labels: {app: slideflow-worker}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000}
+      containers:
+        - name: worker
+          image: pathology-slideflow:local
+          imagePullPolicy: IfNotPresent
+          command: [python, manage.py, worker]
+          envFrom: [{configMapRef: {name: app-config}}, {secretRef: {name: app-secrets}}]
+          env:
+            - {name: POSTGRES_DB, value: slideflow}
+            - {name: S3_BUCKET, value: slideflow}
+            - {name: KAFKA_TOPIC, value: slideflow.lifecycle}
+            - {name: MEDSYNC_URL, value: "http://medsync:8000"}
+          resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {cpu: "1", memory: 512Mi}}
+          volumeMounts: [{name: artifacts, mountPath: /app/data}]
+      volumes: [{name: artifacts, persistentVolumeClaim: {claimName: slideflow-artifacts}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: slideflow-relay, namespace: pathology}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: slideflow-relay}}
+  template:
+    metadata: {labels: {app: slideflow-relay}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000}
+      containers:
+        - name: relay
+          image: pathology-slideflow:local
+          imagePullPolicy: IfNotPresent
+          command: [python, manage.py, relay]
+          envFrom: [{configMapRef: {name: app-config}}, {secretRef: {name: app-secrets}}]
+          env:
+            - {name: POSTGRES_DB, value: slideflow}
+            - {name: S3_BUCKET, value: slideflow}
+            - {name: KAFKA_TOPIC, value: slideflow.lifecycle}
+            - {name: MEDSYNC_URL, value: "http://medsync:8000"}
+          resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {cpu: "1", memory: 512Mi}}
+          volumeMounts: [{name: artifacts, mountPath: /app/data}]
+      volumes: [{name: artifacts, persistentVolumeClaim: {claimName: slideflow-artifacts}}]
