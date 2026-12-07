@@ -1,0 +1,8 @@
+{$MEDSYNC_HOST:medsync.localhost} {
+    tls internal
+    reverse_proxy medsync:8000
+}
+{$SLIDEFLOW_HOST:slideflow.localhost} {
+    tls internal
+    reverse_proxy slideflow:8000
+}
